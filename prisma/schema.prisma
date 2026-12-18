@@ -186,6 +186,7 @@ model MonthlyContract {
   updatedAt       DateTime @updatedAt
 
   invoices        Invoice[] @relation("MonthlyContractInvoices")
+  utilityUsages   UtilityUsage[]
   moveOutSettlement MoveOutSettlement?
 
   @@map("monthly_contracts")
@@ -196,6 +197,7 @@ model Utilities {
   id                Int      @id @default(autoincrement())
   uType             String   
   ratePerUnit       Decimal  @db.Decimal(10, 2) 
+  useMeter          Boolean  @default(false)
   usages            UtilityUsage[]
 
   @@map("utilities")
@@ -208,6 +210,10 @@ model UtilityUsage {
   month         Int
   year          Int
   recordDate    DateTime @db.Date
+  previousReading   Decimal? @db.Decimal(12, 2)
+  currentReading    Decimal? @db.Decimal(12, 2)
+  monthlyContractId Int?
+  monthlyContract   MonthlyContract? @relation(fields: [monthlyContractId], references: [id], onDelete: SetNull)
   utilityUnit   Decimal  @db.Decimal(10, 2)
   uTypeId       Int
   utilityType   Utilities @relation(fields: [uTypeId], references: [id], onDelete: Cascade)

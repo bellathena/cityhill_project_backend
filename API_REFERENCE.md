@@ -541,7 +541,7 @@ Get utility type by ID.
 
 ### POST `/utilities`
 
-Create utility type.
+Create utility type. Optional boolean `useMeter` defaults to false.
 
 **Request Body:**
 
@@ -554,7 +554,7 @@ Create utility type.
 
 ### PUT `/utilities/:id`
 
-Update utility type.
+Update utility type. Optional boolean `useMeter` changes the entry method for new rows only.
 
 **Request Body:**
 
@@ -567,7 +567,7 @@ Update utility type.
 
 ### DELETE `/utilities/:id`
 
-Delete utility type (cascades usages).
+Delete an unused utility type. Returns 409 if usage history exists.
 
 **Response (200):** `{ "message": "Utility deleted successfully" }`
 
@@ -606,8 +606,11 @@ Create utility usage record.
 | `roomId`     | number | Yes      | Room number (FK → Room.roomNumber)   |
 | `month`      | number | Yes      | Month (1-12)                         |
 | `year`       | number | Yes      | Year (e.g. 2026)                     |
-| `recordDate` | string | Yes      | Record date (ISO format)             |
-| `utilityUnit`| number | Yes      | Units consumed (Decimal)             |
+| `recordDate` | string | No       | Defaults to the first day of the selected month |
+| `utilityUnit`| number | Direct entry | Units consumed, including zero |
+| `monthlyContractId` | number | Meter | Active or notice contract for this room and period |
+| `previousReading` | decimal | First reading or gap | Otherwise carried from the preceding month of the same contract |
+| `currentReading` | decimal | Meter | Nonnegative, up to two decimal places, at least the previous reading |
 | `uTypeId`    | number | Yes      | Utility type ID (FK → Utilities)     |
 
 > **Unique constraint:** Each room + utility type + month + year can only have **1 record**. Creating a duplicate will return `400`.
@@ -616,7 +619,11 @@ Create utility usage record.
 
 ### PUT `/utility-usages/:id`
 
-Update utility usage.
+Update utility usage. Include `expected` with the last values read from the server, e.g. `{"utilityUnit":"120"}` for direct units or `{"previousReading":"100","currentReading":"150"}` for meters. Missing preconditions return 428 and stale values return 409. Reload and review before retrying. When the next month changes, the response includes its saved row as `adjustedNext` alongside the primary row.
+
+Existing direct entries retain their original mode. For a meter entry, send `currentReading` and optionally the starting `previousReading`. Room, type, period and contract are fixed. The server calculates `utilityUnit`.
+
+Corrections and backfills affecting the next reading return HTTP 409 with `{ confirmation }` before committing. Display that text and resubmit the same request with the returned `confirmation` only after approval. A changed preview requires fresh approval. HTTP 409 with `{ error }` is a conflict, including a paid or partially paid bill. Deleting a reading used by the next month is blocked.
 
 **Request Body:**
 

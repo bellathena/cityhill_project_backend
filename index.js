@@ -21,7 +21,8 @@ const app = express();
 /**
  * Middleware
  */
-app.use(cors());
+const localOrigin = process.env.LOCAL_UI_ORIGIN;
+app.use(cors(localOrigin ? { origin: localOrigin } : {}));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -74,6 +75,6 @@ app.use(errorHandler);
  * Start Server
  */
 const PORT = config.port;
-app.listen(PORT, () => {
+app.listen(PORT, localOrigin ? '127.0.0.1' : undefined, () => {
   console.log(`✓ Backend running on port ${PORT} (${config.nodeEnv})`);
 });

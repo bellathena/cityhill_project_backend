@@ -2,6 +2,9 @@
  * Global error handling middleware
  */
 const errorHandler = (err, req, res, next) => {
+  if (err.currentUsage) return res.status(409).json({ error: err.message, currentUsage: err.currentUsage });
+  if (err.confirmation) return res.status(409).json({ confirmation: err.confirmation });
+  if (err.code === 'P2034') return res.status(409).json({ error: 'ข้อมูลเปลี่ยนระหว่างบันทึก กรุณาโหลดใหม่' });
   console.error('Error:', err);
 
   // Prisma validation error

@@ -1,66 +1,42 @@
+import { Prisma } from '@prisma/client';
 import prisma from '../utils/prisma.js';
 
-export const startOfMonth = (year, month) => new Date(year, month - 1, 1, 0, 0, 0, 0);
-export const endOfMonth = (year, month) => new Date(year, month, 0, 23, 59, 59, 999);
+export const startOfMonth = (year, month) => new Date(Date.UTC(year, month - 1, 1));
+export const endOfMonth = (year, month) => new Date(Date.UTC(year, month, 0));
 
 /**
  * คำนวณ grandTotal ของ Invoice ที่เกี่ยวข้องกับห้อง/เดือน/ปี ใหม่
  * โดยรวมค่าเช่า (monthlyRentRate) + ค่าไฟ/น้ำทั้งหมดของเดือนนั้น
  */
-export const recalculateInvoicesForRoomMonth = async (tx, roomId, month, year) => {
-  if (!roomId || !month || !year) return;
+export const recalculateInvoicesForRoomMonth = async (tx, roomId, month, year, { contractId, rateChange = false } = {}) => {
+  const invoices = await tx.invoice.findMany({
+    where: {
+      monthlyContract: { roomId },
+      monthlyContractId: contractId ?? undefined,
+      invoiceDate: { gte: startOfMonth(year, month), lt: startOfMonth(year, month + 1) }
+    },
+    include: { monthlyContract: true, payments: { select: { id: true }, take: 1 } }
+  });
+  if (!invoices.length) return;
 
-  const client = tx || prisma;
-
-  const usages = await client.utilityUsage.findMany({
+  const usages = await tx.utilityUsage.findMany({
     where: { roomId, month, year },
     include: { utilityType: true }
   });
-
-  const utilityTotal = usages.reduce((sum, usage) => {
-    const rate = Number(usage.utilityType?.ratePerUnit ?? 0);
-    const unit = Number(usage.utilityUnit ?? 0);
-    return sum + rate * unit;
-  }, 0);
-
-  const targetMonthIndex = month - 1;
-
-  const contracts = await client.monthlyContract.findMany({
-    where: {
-      roomId,
-      contractStatus: { not: 'CLOSED' },
-      AND: [
-        { startDate: { lte: endOfMonth(year, month) } },
-        {
-          OR: [
-            { endDate: null },
-            { endDate: { gte: startOfMonth(year, month) } }
-          ]
-        }
-      ]
-    },
-    include: { invoices: true }
-  });
-
-  for (const contract of contracts) {
-    const invoicesInMonth = contract.invoices.filter((invoice) => {
-      const d = new Date(invoice.invoiceDate);
-      return d.getFullYear() === year && d.getMonth() === targetMonthIndex;
-    });
-
-    if (invoicesInMonth.length === 0) continue;
-
-    const monthlyRentRate = Number(contract.monthlyRentRate ?? 0);
-    const newGrandTotal = parseFloat((monthlyRentRate + utilityTotal).toFixed(2));
-
-    await Promise.all(
-      invoicesInMonth.map((invoice) =>
-        client.invoice.update({
-          where: { id: invoice.id },
-          data: { grandTotal: newGrandTotal }
-        })
-      )
-    );
+  for (const invoice of invoices) {
+    const contract = invoice.monthlyContract;
+    if (invoice.paymentStatus === 'PAID' || invoice.payments.length || contract.contractStatus === 'CLOSED') {
+      if (rateChange) continue;
+      throw Object.assign(new Error(`แก้ไขไม่ได้ เดือน ${month}/${year} รับชำระแล้วหรือปิดสัญญาแล้ว`), { status: 409 });
+    }
+    if (contract.startDate > endOfMonth(year, month) ||
+        (contract.endDate && contract.endDate < startOfMonth(year, month))) continue;
+    let total = new Prisma.Decimal(contract.monthlyRentRate);
+    for (const usage of usages) {
+      if (usage.monthlyContractId != null && usage.monthlyContractId !== contract.id) continue;
+      total = total.plus(usage.utilityUnit.times(usage.utilityType.ratePerUnit));
+    }
+    await tx.invoice.update({ where: { id: invoice.id }, data: { grandTotal: total.toFixed(2) } });
   }
 };
 
@@ -92,7 +68,7 @@ export const recalculateInvoicesForUtilityType = async (tx, uTypeId) => {
 
   await Promise.all(
     Array.from(uniquePeriods.values()).map(({ roomId, month, year }) =>
-      recalculateInvoicesForRoomMonth(client, roomId, month, year)
+      recalculateInvoicesForRoomMonth(client, roomId, month, year, { rateChange: true })
     )
   );
 };

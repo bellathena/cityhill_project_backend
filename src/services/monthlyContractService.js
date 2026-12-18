@@ -6,7 +6,7 @@ const monthlyContractService = {
       include: {
         customer: true,
         room: true,
-        invoices: true,
+        invoices: { include: { _count: { select: { payments: true } } } },
         moveOutSettlement: true,
       },
     });
