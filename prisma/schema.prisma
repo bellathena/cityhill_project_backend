@@ -245,6 +245,31 @@ model Invoice {
   @@map("invoices")
 }
 
+model FinancialReport {
+  id        Int                   @id @default(autoincrement())
+  title     String                @default("") @db.VarChar(120)
+  locked    Boolean               @default(false)
+  startDate DateTime              @db.Date
+  endDate   DateTime              @db.Date
+  version   Int                   @default(1)
+  items     FinancialReportItem[]
+
+  @@map("financial_reports")
+}
+
+model FinancialReportItem {
+  id          Int             @id @default(autoincrement())
+  reportId    Int
+  report      FinancialReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  date        DateTime        @db.Date
+  description String          @db.VarChar(255)
+  income      Decimal         @db.Decimal(10, 2)
+  expense     Decimal         @db.Decimal(10, 2)
+  note        String          @db.VarChar(255)
+
+  @@map("financial_report_items")
+}
+
 model Payment {
   id            Int      @id @default(autoincrement())
   invoiceId     Int

@@ -1,0 +1,3 @@
+ALTER TABLE `financial_reports`
+    ADD COLUMN `title` VARCHAR(120) NOT NULL DEFAULT '',
+    ADD COLUMN `locked` BOOLEAN NOT NULL DEFAULT false;
