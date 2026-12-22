@@ -130,7 +130,13 @@ model Room {
   @@map("rooms")
 }
 
+enum CustomerType {
+  GENERAL
+  TEACHER
+}
+
 model Customer {
+  customerType CustomerType @default(GENERAL)
   id        Int      @id @default(autoincrement())
   fullName  String
   citizenId String   @unique

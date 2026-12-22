@@ -225,6 +225,7 @@ Create customer.
 |-----------------|--------|----------|----------------------|
 | `fullName`      | string | Yes      | Full name            |
 | `citizenId`     | string | Yes      | Citizen ID (unique)  |
+| `customerType` | string | No | `GENERAL` (default) or `TEACHER`. Omit on update to preserve the current type. |
 | `address`       | string | No       | Address              |
 | `phone`         | string | Yes      | Phone number         |
 | `carLicense`    | string | No       | Car license plate    |
