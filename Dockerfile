@@ -16,5 +16,5 @@ COPY . .
 
 EXPOSE 3000
 
-# ถ้าโปรเจกต์คุณต้องมีการ migrate DB อัตโนมัติ อาจจะใช้คำสั่งนี้รันตอนเริ่ม
-CMD ["npm",  "start"]
+# เริ่ม API เมื่อ Prisma อัปเดตฐานข้อมูลสำเร็จแล้วเท่านั้น
+CMD ["sh", "-c", "npx prisma migrate deploy && exec npm start"]
