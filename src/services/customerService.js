@@ -1,8 +1,17 @@
+import { assertNoPayments } from './invoiceService.js';
+import { CustomerType } from '@prisma/client';
 import prisma from '../utils/prisma.js';
 
 /**
  * Customer Service
  */
+
+function validateCustomerType(value) {
+  if (!Object.values(CustomerType).includes(value)) {
+    throw Object.assign(new Error('ประเภทลูกค้าไม่ถูกต้อง'), { status: 400 });
+  }
+  return value;
+}
 
 const customerService = {
   getAllCustomers: async () => {
@@ -27,6 +36,7 @@ const customerService = {
   createCustomer: async (data) => {
     return await prisma.customer.create({
       data: {
+        customerType: data.customerType === undefined ? CustomerType.GENERAL : validateCustomerType(data.customerType),
         fullName: data.fullName,
         citizenId: data.citizenId,
         address: data.address,
@@ -41,6 +51,7 @@ const customerService = {
     // Build update object with only provided fields
     const updateData = {};
 
+    if (data.customerType !== undefined) updateData.customerType = validateCustomerType(data.customerType);
     if (data.fullName !== undefined) updateData.fullName = data.fullName;
     if (data.citizenId !== undefined) updateData.citizenId = data.citizenId;
     if (data.address !== undefined) updateData.address = data.address;
@@ -60,11 +71,12 @@ const customerService = {
     });
   },
 
-  deleteCustomer: async (id) => {
-    return await prisma.customer.delete({
+  deleteCustomer: (id) => prisma.$transaction(async tx => {
+    await assertNoPayments(tx, { monthlyContract: { customerId: id } });
+    return await tx.customer.delete({
       where: { id }
     });
-  }
+  }, { isolationLevel: 'Serializable' })
 };
 
 export default customerService;

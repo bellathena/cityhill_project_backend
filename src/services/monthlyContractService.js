@@ -1,3 +1,4 @@
+import { assertNoPayments } from './invoiceService.js';
 import prisma from "../utils/prisma.js";
 
 const monthlyContractService = {
@@ -6,7 +7,7 @@ const monthlyContractService = {
       include: {
         customer: true,
         room: true,
-        invoices: true,
+        invoices: { include: { _count: { select: { payments: true } } } },
         moveOutSettlement: true,
       },
     });
@@ -129,8 +130,8 @@ const monthlyContractService = {
     });
   },
 
-  deleteMonthlyContract: async (id) => {
-    const contract = await prisma.monthlyContract.findUnique({
+  deleteMonthlyContract: (id) => prisma.$transaction(async tx => {
+    const contract = await tx.monthlyContract.findUnique({
       where: { id },
     });
 
@@ -140,15 +141,14 @@ const monthlyContractService = {
       throw error;
     }
 
-    return await prisma.$transaction(async (tx) => {
-      await tx.monthlyContract.delete({ where: { id } });
+    await assertNoPayments(tx, { monthlyContract: { id } });
+    await tx.monthlyContract.delete({ where: { id } });
 
-      await tx.room.update({
-        where: { roomNumber: contract.roomId },
-        data: { currentStatus: "AVAILABLE" },
-      });
+    await tx.room.update({
+      where: { roomNumber: contract.roomId },
+      data: { currentStatus: "AVAILABLE" },
     });
-  },
+  }, { isolationLevel: 'Serializable' }),
 };
 
 export default monthlyContractService;

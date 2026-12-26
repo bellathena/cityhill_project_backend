@@ -195,7 +195,7 @@ Update room.
 
 ### DELETE `/rooms/:id`
 
-Delete room (fails if active bookings/contracts exist).
+Delete room. Active bookings or contracts prevent deletion. A settled invoice or payment history also prevents deletion (409).
 
 **Response (200):** `{ "message": "Room deleted successfully" }`
 
@@ -225,6 +225,7 @@ Create customer.
 |-----------------|--------|----------|----------------------|
 | `fullName`      | string | Yes      | Full name            |
 | `citizenId`     | string | Yes      | Citizen ID (unique)  |
+| `customerType` | string | No | `GENERAL` (default) or `TEACHER`. Omit on update to preserve the current type. |
 | `address`       | string | No       | Address              |
 | `phone`         | string | Yes      | Phone number         |
 | `carLicense`    | string | No       | Car license plate    |
@@ -242,7 +243,7 @@ Update customer.
 
 ### DELETE `/customers/:id`
 
-Delete customer (cascades to bookings/contracts).
+Delete customer and related bookings/contracts. Returns 409 if this would remove a settled invoice or payment history.
 
 **Response (200):** `{ "message": "Customer deleted successfully" }`
 
@@ -347,7 +348,7 @@ Update monthly contract. Room status auto-updates:
 
 ### DELETE `/monthly-contracts/:id`
 
-Delete monthly contract. Room status returns to `AVAILABLE`.
+Delete monthly contract. Room status returns to `AVAILABLE`. Returns 409 if the contract contains a settled invoice or payment history.
 
 **Response (200):** `{ "message": "Monthly contract deleted successfully" }`
 
@@ -369,13 +370,14 @@ Get invoice by ID.
 
 ### POST `/invoices`
 
-Create invoice.
+Create an invoice. For monthly contracts, only ACTIVE and NOTICE contracts overlapping the invoice month are eligible. The server checks for a duplicate month and compares the submitted amount with current rent plus utility charges rounded once to two decimals. A conflict returns 409. Send dates as YYYY-MM-DD and a due date no earlier than the invoice date.
 
 **Request Body:**
 
 | Field               | Type   | Required | Description                          |
 |---------------------|--------|----------|--------------------------------------|
 | `monthlyContractId` | number | No       | Monthly contract ID (FK, nullable)   |
+| `period`            | string | No       | Selected YYYY-MM, must match the date |
 | `invoiceDate`       | string | Yes      | Invoice date (ISO format)            |
 | `dueDate`           | string | Yes      | Due date (ISO format)                |
 | `grandTotal`        | number | Yes      | Grand total amount                   |
@@ -385,7 +387,7 @@ Create invoice.
 
 ### PUT `/invoices/:id`
 
-Update invoice.
+Update an unpaid invoice within its original month. An invoice with payments or PAID status is locked (409). Only the payments API may mark an invoice PAID.
 
 **Request Body:**
 
@@ -401,7 +403,7 @@ Update invoice.
 
 ### DELETE `/invoices/:id`
 
-Delete invoice (cascades payments).
+Delete an unpaid invoice without payments. Returns 409 for a PAID invoice or any invoice with payment history.
 
 **Response (200):** `{ "message": "Invoice deleted successfully" }`
 
@@ -423,7 +425,7 @@ Get payment by ID.
 
 ### POST `/payments`
 
-Create payment.
+Record the payment and update invoice status in one transaction. Partial payments retain PENDING or OVERDUE until the balance is zero. An overpayment, stale balance or payment on a PAID invoice returns 409. Refresh the invoice before retrying an uncertain request.
 
 **Request Body:**
 
@@ -432,24 +434,23 @@ Create payment.
 | `invoiceId`     | number | Yes      | Invoice ID (FK)                          |
 | `paymentDate`   | string | No       | Payment date (default: now)              |
 | `paymentMethod` | string | Yes      | `CASH`, `TRANSFER`, or `CREDIT_CARD`    |
-| `amountPaid`    | number | Yes      | Amount paid                              |
+| `amountPaid`    | number or string | Yes | Positive amount with at most two decimal places |
+| `expectedBalance` | number or string | No | Balance shown before this payment, used to detect stale or repeated requests |
 | `slipImage`     | string | No       | Payment slip image URL/path              |
 
-**Response (201):** `Payment`
+**Response (201):** `Payment` including the updated `invoice` and its payments.
 
 ### PUT `/payments/:id`
 
-Update payment.
+Update payment details and recompute status in one transaction. Payments cannot be reassigned to another invoice.
 
-**Request Body:** Any fields from create (all optional).
+**Request Body:** Optional `paymentDate`, `paymentMethod`, `amountPaid`, `slipImage`.
 
 **Response (200):** `Payment`
 
 ### DELETE `/payments/:id`
 
-Delete payment.
-
-**Response (200):** `{ "message": "Payment deleted successfully" }`
+Payment history is protected. This route returns 409 and preserves the record.
 
 ---
 
@@ -541,7 +542,7 @@ Get utility type by ID.
 
 ### POST `/utilities`
 
-Create utility type.
+Create utility type. Optional boolean `useMeter` defaults to false.
 
 **Request Body:**
 
@@ -554,7 +555,7 @@ Create utility type.
 
 ### PUT `/utilities/:id`
 
-Update utility type.
+Update utility type. Optional boolean `useMeter` changes the entry method for new rows only.
 
 **Request Body:**
 
@@ -567,7 +568,7 @@ Update utility type.
 
 ### DELETE `/utilities/:id`
 
-Delete utility type (cascades usages).
+Delete an unused utility type. Returns 409 if usage history exists.
 
 **Response (200):** `{ "message": "Utility deleted successfully" }`
 
@@ -606,8 +607,11 @@ Create utility usage record.
 | `roomId`     | number | Yes      | Room number (FK → Room.roomNumber)   |
 | `month`      | number | Yes      | Month (1-12)                         |
 | `year`       | number | Yes      | Year (e.g. 2026)                     |
-| `recordDate` | string | Yes      | Record date (ISO format)             |
-| `utilityUnit`| number | Yes      | Units consumed (Decimal)             |
+| `recordDate` | string | No       | Defaults to the first day of the selected month |
+| `utilityUnit`| number | Direct entry | Units consumed, including zero |
+| `monthlyContractId` | number | Meter | Active or notice contract for this room and period |
+| `previousReading` | decimal | First reading or gap | Otherwise carried from the preceding month of the same contract |
+| `currentReading` | decimal | Meter | Nonnegative, up to two decimal places, at least the previous reading |
 | `uTypeId`    | number | Yes      | Utility type ID (FK → Utilities)     |
 
 > **Unique constraint:** Each room + utility type + month + year can only have **1 record**. Creating a duplicate will return `400`.
@@ -616,7 +620,11 @@ Create utility usage record.
 
 ### PUT `/utility-usages/:id`
 
-Update utility usage.
+Update utility usage. Include `expected` with the last values read from the server, e.g. `{"utilityUnit":"120"}` for direct units or `{"previousReading":"100","currentReading":"150"}` for meters. Missing preconditions return 428 and stale values return 409. Reload and review before retrying. When the next month changes, the response includes its saved row as `adjustedNext` alongside the primary row.
+
+Existing direct entries retain their original mode. For a meter entry, send `currentReading` and optionally the starting `previousReading`. Room, type, period and contract are fixed. The server calculates `utilityUnit`.
+
+Corrections and backfills affecting the next reading return HTTP 409 with `{ confirmation }` before committing. Display that text and resubmit the same request with the returned `confirmation` only after approval. A changed preview requires fresh approval. HTTP 409 with `{ error }` is a conflict, including a paid or partially paid bill. Deleting a reading used by the next month is blocked.
 
 **Request Body:**
 
