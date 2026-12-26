@@ -77,6 +77,13 @@ app.use(errorHandler);
  * Start Server
  */
 const PORT = config.port;
-app.listen(PORT, localOrigin ? '127.0.0.1' : undefined, () => {
+app.listen(PORT, localOrigin ? '127.0.0.1' : undefined, (error) => {
+  if (error) {
+    console.error(error.code === 'EADDRINUSE'
+      ? `Cannot start backend: port ${PORT} is already in use (EADDRINUSE). Stop the previous server with Ctrl+C before restarting.`
+      : error);
+    process.exitCode = 1;
+    return;
+  }
   console.log(`✓ Backend running on port ${PORT} (${config.nodeEnv})`);
 });

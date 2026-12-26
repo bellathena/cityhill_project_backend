@@ -1,16 +1,12 @@
 import express from 'express';
+import { billingId } from '../services/invoiceService.js';
 import paymentController from '../controllers/paymentController.js';
 import asyncHandler from '../middleware/asyncHandler.js';
 
 const router = express.Router();
 
 const validatePaymentId = (req, res, next) => {
-  const { id } = req.params;
-  const paymentId = parseInt(id, 10);
-  if (isNaN(paymentId)) {
-    return res.status(400).json({ error: 'Invalid payment ID' });
-  }
-  req.paymentId = paymentId;
+  req.paymentId = billingId(req.params.id);
   next();
 };
 

@@ -4,6 +4,15 @@ import prisma from '../utils/prisma.js';
 export const startOfMonth = (year, month) => new Date(Date.UTC(year, month - 1, 1));
 export const endOfMonth = (year, month) => new Date(Date.UTC(year, month, 0));
 
+export function invoiceTotal(contract, usages) {
+  let total = new Prisma.Decimal(contract.monthlyRentRate);
+  for (const usage of usages) {
+    if (usage.monthlyContractId != null && usage.monthlyContractId !== contract.id) continue;
+    total = total.plus(usage.utilityUnit.times(usage.utilityType.ratePerUnit));
+  }
+  return total.toDecimalPlaces(2);
+}
+
 /**
  * คำนวณ grandTotal ของ Invoice ที่เกี่ยวข้องกับห้อง/เดือน/ปี ใหม่
  * โดยรวมค่าเช่า (monthlyRentRate) + ค่าไฟ/น้ำทั้งหมดของเดือนนั้น
@@ -31,11 +40,7 @@ export const recalculateInvoicesForRoomMonth = async (tx, roomId, month, year, {
     }
     if (contract.startDate > endOfMonth(year, month) ||
         (contract.endDate && contract.endDate < startOfMonth(year, month))) continue;
-    let total = new Prisma.Decimal(contract.monthlyRentRate);
-    for (const usage of usages) {
-      if (usage.monthlyContractId != null && usage.monthlyContractId !== contract.id) continue;
-      total = total.plus(usage.utilityUnit.times(usage.utilityType.ratePerUnit));
-    }
+    const total = invoiceTotal(contract, usages);
     await tx.invoice.update({ where: { id: invoice.id }, data: { grandTotal: total.toFixed(2) } });
   }
 };

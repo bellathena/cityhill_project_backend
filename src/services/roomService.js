@@ -1,3 +1,4 @@
+import { assertNoPayments } from './invoiceService.js';
 import prisma from '../utils/prisma.js';
 
 const roomService = {
@@ -87,12 +88,12 @@ const roomService = {
     });
   },
 
-  deleteRoom: async (roomNumber) => {
-    const activeDailyBookings = await prisma.dailyBooking.findMany({
+  deleteRoom: (roomNumber) => prisma.$transaction(async tx => {
+    const activeDailyBookings = await tx.dailyBooking.findMany({
       where: { roomId: roomNumber, bookingStatus: 'STAYED' }
     });
 
-    const activeContracts = await prisma.monthlyContract.findMany({
+    const activeContracts = await tx.monthlyContract.findMany({
       where: { roomId: roomNumber, contractStatus: 'ACTIVE' }
     });
 
@@ -102,10 +103,11 @@ const roomService = {
       throw error;
     }
 
-    return await prisma.room.delete({
+    await assertNoPayments(tx, { monthlyContract: { roomId: roomNumber } });
+    return await tx.room.delete({
       where: { roomNumber }
     });
-  }
+  }, { isolationLevel: 'Serializable' })
 };
 
 export default roomService;

@@ -1,3 +1,4 @@
+import { assertNoPayments } from './invoiceService.js';
 import { CustomerType } from '@prisma/client';
 import prisma from '../utils/prisma.js';
 
@@ -70,11 +71,12 @@ const customerService = {
     });
   },
 
-  deleteCustomer: async (id) => {
-    return await prisma.customer.delete({
+  deleteCustomer: (id) => prisma.$transaction(async tx => {
+    await assertNoPayments(tx, { monthlyContract: { customerId: id } });
+    return await tx.customer.delete({
       where: { id }
     });
-  }
+  }, { isolationLevel: 'Serializable' })
 };
 
 export default customerService;

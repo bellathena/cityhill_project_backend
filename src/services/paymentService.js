@@ -1,66 +1,57 @@
+import { PaymentMethod } from '@prisma/client';
 import prisma from '../utils/prisma.js';
+import { amount, billingId, fail, invoiceInclude } from './invoiceService.js';
 
-/**
- * Payment Service
- */
+function paymentFields(data) {
+  const fields = {};
+  if (data.paymentMethod !== undefined) {
+    if (!Object.values(PaymentMethod).includes(data.paymentMethod)) fail('วิธีชำระเงินไม่ถูกต้อง');
+    fields.paymentMethod = data.paymentMethod;
+  }
+  if (data.paymentDate !== undefined) {
+    if (typeof data.paymentDate !== 'string' || !Number.isFinite(Date.parse(data.paymentDate))) fail('วันที่รับเงินไม่ถูกต้อง');
+    fields.paymentDate = new Date(data.paymentDate);
+  }
+  if (data.slipImage !== undefined) {
+    if (data.slipImage !== null && typeof data.slipImage !== 'string') fail('ข้อมูลสลิปไม่ถูกต้อง');
+    fields.slipImage = data.slipImage;
+  }
+  if (data.amountPaid !== undefined) {
+    fields.amountPaid = amount(data.amountPaid);
+    if (fields.amountPaid.lte(0)) fail('ยอดรับต้องมากกว่าศูนย์');
+  }
+  return fields;
+}
+
+async function savePayment(tx, data, id) {
+  const fields = paymentFields(data);
+  const current = id ? await tx.payment.findUniqueOrThrow({ where: { id } }) : null;
+  const invoiceId = billingId(data.invoiceId === undefined ? current?.invoiceId : data.invoiceId);
+  if (current && invoiceId !== current.invoiceId) fail('ย้ายประวัติรับเงินไปบิลอื่นไม่ได้', 409);
+  if (!Object.keys(fields).length) fail('ไม่มีข้อมูลที่ต้องบันทึก');
+  if (!current && (!fields.amountPaid || !fields.paymentMethod)) fail('กรุณาระบุยอดและวิธีชำระเงิน');
+  const bill = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { payments: true } });
+  if (!current && bill.paymentStatus === 'PAID') fail('บิลนี้ชำระครบแล้ว', 409);
+  const balance = bill.payments.reduce((sum, p) => p.id === id ? sum : sum.minus(p.amountPaid), bill.grandTotal);
+  if (data.expectedBalance !== undefined && !balance.equals(amount(data.expectedBalance))) {
+    fail('ยอดค้างเปลี่ยนแล้ว กรุณาตรวจสอบประวัติก่อนรับเงินอีกครั้ง', 409);
+  }
+  const remaining = balance.minus(fields.amountPaid ?? current.amountPaid);
+  if (remaining.lt(0)) fail('ยอดรับเกินยอดคงเหลือ', 409);
+  const payment = current
+    ? await tx.payment.update({ where: { id }, data: fields })
+    : await tx.payment.create({ data: { ...fields, invoiceId } });
+  const paymentStatus = remaining.isZero() ? 'PAID' : bill.paymentStatus === 'OVERDUE' ? 'OVERDUE' : 'PENDING';
+  const invoice = await tx.invoice.update({ where: { id: invoiceId }, data: { paymentStatus }, include: invoiceInclude });
+  return { ...payment, invoice };
+}
 
 const paymentService = {
-  getAllPayments: async () => {
-    return await prisma.payment.findMany({
-      include: {
-        invoice: true
-      }
-    });
-  },
-
-  getPaymentById: async (id) => {
-    return await prisma.payment.findUnique({
-      where: { id },
-      include: {
-        invoice: true
-      }
-    });
-  },
-
-  createPayment: async (data) => {
-    return await prisma.payment.create({
-      data: {
-        invoiceId: parseInt(data.invoiceId),
-        paymentDate: data.paymentDate ? new Date(data.paymentDate) : new Date(),
-        paymentMethod: data.paymentMethod,
-        amountPaid: parseFloat(data.amountPaid),
-        slipImage: data.slipImage
-      }
-    });
-  },
-
-  updatePayment: async (id, data) => {
-    // Build update object with only provided fields
-    const updateData = {};
-
-    if (data.invoiceId !== undefined) updateData.invoiceId = parseInt(data.invoiceId);
-    if (data.paymentDate !== undefined) updateData.paymentDate = new Date(data.paymentDate);
-    if (data.paymentMethod !== undefined) updateData.paymentMethod = data.paymentMethod;
-    if (data.amountPaid !== undefined) updateData.amountPaid = parseFloat(data.amountPaid);
-    if (data.slipImage !== undefined) updateData.slipImage = data.slipImage;
-
-    if (Object.keys(updateData).length === 0) {
-      const error = new Error('No fields to update');
-      error.status = 400;
-      throw error;
-    }
-
-    return await prisma.payment.update({
-      where: { id },
-      data: updateData
-    });
-  },
-
-  deletePayment: async (id) => {
-    return await prisma.payment.delete({
-      where: { id }
-    });
-  }
+  getAllPayments: () => prisma.payment.findMany({ include: { invoice: true } }),
+  getPaymentById: id => prisma.payment.findUnique({ where: { id }, include: { invoice: true } }),
+  createPayment: data => prisma.$transaction(tx => savePayment(tx, data), { isolationLevel: 'Serializable' }),
+  updatePayment: (id, data) => prisma.$transaction(tx => savePayment(tx, data, id), { isolationLevel: 'Serializable' }),
+  deletePayment: async () => fail('ไม่สามารถลบประวัติรับชำระเงินได้', 409)
 };
 
 export default paymentService;

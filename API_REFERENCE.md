@@ -195,7 +195,7 @@ Update room.
 
 ### DELETE `/rooms/:id`
 
-Delete room (fails if active bookings/contracts exist).
+Delete room. Active bookings or contracts prevent deletion. A settled invoice or payment history also prevents deletion (409).
 
 **Response (200):** `{ "message": "Room deleted successfully" }`
 
@@ -243,7 +243,7 @@ Update customer.
 
 ### DELETE `/customers/:id`
 
-Delete customer (cascades to bookings/contracts).
+Delete customer and related bookings/contracts. Returns 409 if this would remove a settled invoice or payment history.
 
 **Response (200):** `{ "message": "Customer deleted successfully" }`
 
@@ -348,7 +348,7 @@ Update monthly contract. Room status auto-updates:
 
 ### DELETE `/monthly-contracts/:id`
 
-Delete monthly contract. Room status returns to `AVAILABLE`.
+Delete monthly contract. Room status returns to `AVAILABLE`. Returns 409 if the contract contains a settled invoice or payment history.
 
 **Response (200):** `{ "message": "Monthly contract deleted successfully" }`
 
@@ -370,13 +370,14 @@ Get invoice by ID.
 
 ### POST `/invoices`
 
-Create invoice.
+Create an invoice. For monthly contracts, only ACTIVE and NOTICE contracts overlapping the invoice month are eligible. The server checks for a duplicate month and compares the submitted amount with current rent plus utility charges rounded once to two decimals. A conflict returns 409. Send dates as YYYY-MM-DD and a due date no earlier than the invoice date.
 
 **Request Body:**
 
 | Field               | Type   | Required | Description                          |
 |---------------------|--------|----------|--------------------------------------|
 | `monthlyContractId` | number | No       | Monthly contract ID (FK, nullable)   |
+| `period`            | string | No       | Selected YYYY-MM, must match the date |
 | `invoiceDate`       | string | Yes      | Invoice date (ISO format)            |
 | `dueDate`           | string | Yes      | Due date (ISO format)                |
 | `grandTotal`        | number | Yes      | Grand total amount                   |
@@ -386,7 +387,7 @@ Create invoice.
 
 ### PUT `/invoices/:id`
 
-Update invoice.
+Update an unpaid invoice within its original month. An invoice with payments or PAID status is locked (409). Only the payments API may mark an invoice PAID.
 
 **Request Body:**
 
@@ -402,7 +403,7 @@ Update invoice.
 
 ### DELETE `/invoices/:id`
 
-Delete invoice (cascades payments).
+Delete an unpaid invoice without payments. Returns 409 for a PAID invoice or any invoice with payment history.
 
 **Response (200):** `{ "message": "Invoice deleted successfully" }`
 
@@ -424,7 +425,7 @@ Get payment by ID.
 
 ### POST `/payments`
 
-Create payment.
+Record the payment and update invoice status in one transaction. Partial payments retain PENDING or OVERDUE until the balance is zero. An overpayment, stale balance or payment on a PAID invoice returns 409. Refresh the invoice before retrying an uncertain request.
 
 **Request Body:**
 
@@ -433,24 +434,23 @@ Create payment.
 | `invoiceId`     | number | Yes      | Invoice ID (FK)                          |
 | `paymentDate`   | string | No       | Payment date (default: now)              |
 | `paymentMethod` | string | Yes      | `CASH`, `TRANSFER`, or `CREDIT_CARD`    |
-| `amountPaid`    | number | Yes      | Amount paid                              |
+| `amountPaid`    | number or string | Yes | Positive amount with at most two decimal places |
+| `expectedBalance` | number or string | No | Balance shown before this payment, used to detect stale or repeated requests |
 | `slipImage`     | string | No       | Payment slip image URL/path              |
 
-**Response (201):** `Payment`
+**Response (201):** `Payment` including the updated `invoice` and its payments.
 
 ### PUT `/payments/:id`
 
-Update payment.
+Update payment details and recompute status in one transaction. Payments cannot be reassigned to another invoice.
 
-**Request Body:** Any fields from create (all optional).
+**Request Body:** Optional `paymentDate`, `paymentMethod`, `amountPaid`, `slipImage`.
 
 **Response (200):** `Payment`
 
 ### DELETE `/payments/:id`
 
-Delete payment.
-
-**Response (200):** `{ "message": "Payment deleted successfully" }`
+Payment history is protected. This route returns 409 and preserves the record.
 
 ---
 
