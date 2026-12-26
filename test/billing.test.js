@@ -70,3 +70,30 @@ test('invoice periods, payment balance and deletion locks', {
     await db.$disconnect();
   }
 });
+
+test('zero payments close only an unpaid zero invoice and cannot be repeated', async t => {
+  const { default: db } = await import('../src/utils/prisma.js');
+  const { default: payments } = await import('../src/services/paymentService.js');
+  const bill = { id: 12, grandTotal: new Prisma.Decimal(100), paymentStatus: 'PENDING', payments: [] };
+  const tx = {
+    invoice: {
+      findUniqueOrThrow: async () => bill,
+      update: async ({ data }) => Object.assign(bill, data),
+    },
+    payment: { create: async ({ data }) => {
+      const payment = { ...data, id: 1 };
+      bill.payments.push(payment);
+      return payment;
+    } },
+  };
+  t.mock.method(db, '$transaction', async run => run(tx));
+  const pay = amountPaid => payments.createPayment({ invoiceId: 12, paymentMethod: 'CASH', amountPaid, expectedBalance: bill.grandTotal.toString() });
+  await assert.rejects(pay(0), { status: 400 });
+  bill.grandTotal = new Prisma.Decimal(0);
+  await assert.rejects(pay('0.01'), { status: 409 });
+  const result = await pay('0.00');
+  assert.ok(result.amountPaid.isZero());
+  assert.equal(result.invoice.paymentStatus, 'PAID');
+  await assert.rejects(pay(0), { status: 409 });
+  assert.equal(bill.payments.length, 1);
+});

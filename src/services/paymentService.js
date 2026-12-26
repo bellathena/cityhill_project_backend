@@ -18,7 +18,6 @@ function paymentFields(data) {
   }
   if (data.amountPaid !== undefined) {
     fields.amountPaid = amount(data.amountPaid);
-    if (fields.amountPaid.lte(0)) fail('ยอดรับต้องมากกว่าศูนย์');
   }
   return fields;
 }
@@ -36,7 +35,11 @@ async function savePayment(tx, data, id) {
   if (data.expectedBalance !== undefined && !balance.equals(amount(data.expectedBalance))) {
     fail('ยอดค้างเปลี่ยนแล้ว กรุณาตรวจสอบประวัติก่อนรับเงินอีกครั้ง', 409);
   }
-  const remaining = balance.minus(fields.amountPaid ?? current.amountPaid);
+  const received = fields.amountPaid ?? current.amountPaid;
+  if (received.isZero() && (!bill.grandTotal.isZero() || bill.payments.some(p => p.id !== id))) {
+    fail('รับชำระ 0 บาทได้เฉพาะบิลยอด 0 บาทที่ไม่มีรายการรับเงินอื่น');
+  }
+  const remaining = balance.minus(received);
   if (remaining.lt(0)) fail('ยอดรับเกินยอดคงเหลือ', 409);
   const payment = current
     ? await tx.payment.update({ where: { id }, data: fields })
