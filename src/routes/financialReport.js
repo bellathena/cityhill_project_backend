@@ -1,14 +1,8 @@
 import express from 'express';
 import prisma from '../utils/prisma.js';
-import { authMiddleware } from '../middleware/auth.js';
 import { reportData } from '../services/financialReport.js';
 
 const router = express.Router();
-router.use((req, res, next) => {
-  const origin = process.env.LOCAL_UI_ORIGIN;
-  if (origin && req.socket.remoteAddress === '127.0.0.1' && req.get('origin') === origin) return next();
-  return authMiddleware(req, res, next);
-});
 
 const reports = prisma.financialReport;
 router.get('/', async (req, res) => {
